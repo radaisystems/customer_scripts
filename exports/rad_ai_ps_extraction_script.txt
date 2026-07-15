@@ -1,0 +1,73 @@
+###########################  NOTES  ###########################
+#  This is a PowerShell script that generates a properly-formatted CSV file from a PS database.
+#  It is intended to assist Rad AI customers in extracting model training data.
+#
+#  To execute, the extension of the file should be updated from ".txt" to ".ps1"
+#  If preferred, the query can be run directly through Microsoft SSMS (SQL Server Management Studio)
+
+
+###########################  MODIFY  ###########################
+#  The "$server" variable must be updated before running
+#  If not using Windows Authentication to access the server, credentials must be added below
+#
+#  Once a data sample is reviewed by Rad AI, remove "TOP 15000" from the query
+#
+#  Minimize server workload by splitting up the extract into multiple files
+#  To do this, run the query multiple times, increment the date ranges by 3-12
+#  
+#  To limit the results to specific sites, add "[ORDER].SiteID in (1, 2, 3)" to the WHERE clause
+#
+#  If residents are part of workflow, add the follow filed to the SELECT statement:
+#  ", Report.Overread AS Overread, Report.SecondSignerAcctID"
+
+
+$query=@'
+SELECT TOP 15000 Patient.DOB AS PatientDateOfBirth, [Order].CompleteDate AS ObservationDateTime, Report.CreateDate AS ReportCreatedDateTime, Report.LastSignDate AS ReportSignedDateTime, [Order].FillerOrderNumber AS AccessionNumber, Patient.MRN AS MRN, PersonalInfo.FirstName AS InterpreterFirstName, PersonalInfo.LastName AS InterpreterLastName, PersonalInfo.MiddleName AS InterpreterMiddleName, Account.LoginName AS LoginName, Report.ContentText AS ResultText, [Order].ProcedureDescList AS ExamName, [Order].ProcedureCodeList AS ProcedureCode
+FROM [Order]
+    LEFT JOIN Report ON [Order].ReportID=Report.ReportID
+    LEFT JOIN Visit ON [Order].VisitID=Visit.VisitID
+    LEFT JOIN Patient ON Visit.PatientID=Patient.PatientID
+    LEFT JOIN Account ON Report.SignerAcctID=Account.AccountID
+    LEFT JOIN PersonalInfo ON Account.PersonalInfoID=PersonalInfo.PersonalInfoID
+WHERE Report.LastSignDate > '2022-01-01'
+AND Report.LastSignDate <= '2022-12-31'
+ORDER BY ReportSignedDateTime DESC;
+'@
+
+
+###########################  MODIFY  ###########################
+$server = "server name"                # Replace with name from SSMS connection dialog
+$outfile = ".\radai-results.csv"       # Name of output CSV (file will be overwritten unless renamed)
+
+Push-Location $PWD
+Import-Module SQLPS
+
+
+########################### ONLY IF NOT USING WINDOWS AUTH ###########################
+$username = "replace with username"    # specify if not using Windows auth
+$password = "replace with password"    # specify if not using Windows auth
+
+# Add the two lines to both of the Invoke-Sqlcmd calls below:
+# -------------------------
+#   -Username $username `
+#   -Password $password `
+# -------------------------
+
+
+# dummy query to catch initial surprise directory change
+Invoke-Sqlcmd `
+    -Query "SELECT 1" `
+    -ServerInstance $server `
+    -Database "comm4" |Out-Null
+Pop-Location
+
+
+Invoke-Sqlcmd `
+    -ServerInstance $server `
+    -Database "comm4" `
+    -MaxCharLength 80000 `
+    -Query $query |
+  Export-Csv `
+    -NoTypeInformation `
+    -Path $outfile `
+    -Encoding UTF8
